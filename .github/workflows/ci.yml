@@ -14,7 +14,7 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -33,7 +33,7 @@ jobs:
     steps:
       - name: System packages
         run: pacman -Syu --noconfirm --needed git gcc
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       # The workspace belongs to the runner user, not root: without this, git does not
       # treat it as a repository and `git diff a b` compares the two files instead.
       - name: Trust the workspace
