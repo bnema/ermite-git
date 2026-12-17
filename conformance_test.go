@@ -358,14 +358,11 @@ func compareRevParse(t *testing.T, r *Repo, dir string) {
 			t.Errorf("PeelToCommit(%q) = %s, %v; want %s", n, gotC, err, wantC)
 		}
 	}
-	// Abbreviated ids: every length from 4 up, for the commits.
+	// Even prefixes from known commits can collide with another commit or tag.
 	for _, rev := range lines(string(runGit(t, dir, nil, []string{"GIT_DIR=" + r.Dir()}, "rev-list", "--all"))) {
 		for _, n := range []int{4, 7, 12, 39, 40} {
-			got, err := r.ResolveCommitPrefix(rev[:n])
-			if err != nil || got.String() != rev {
-				t.Errorf("ResolveCommitPrefix(%s) = %s, %v", rev[:n], got, err)
-			}
-			got, err = r.ResolvePrefix(strings.ToUpper(rev[:n]))
+			compareCommitPrefix(t, r, dir, rev[:n])
+			got, err := r.ResolvePrefix(strings.ToUpper(rev[:n]))
 			if err != nil && !errors.Is(err, ErrAmbiguous) {
 				t.Errorf("ResolvePrefix(%s): %v", strings.ToUpper(rev[:n]), err)
 			} else if err == nil && got.String() != rev {

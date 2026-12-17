@@ -232,16 +232,27 @@ func (r *Repo) ResolvePrefix(hex string) (ObjectID, error) {
 }
 
 // ResolveCommitPrefix is like ResolvePrefix but only considers the objects
-// that designate a commit: commits and tags that peel to a commit. It is what
-// "git rev-parse <hex>^{commit}" does.
+// that designate a commit: commits and tags that peel to a commit. Like
+// "git rev-parse <hex>^{commit}", it requires a unique matching object before
+// returning the peeled commit ID. Two matching objects are ambiguous even if
+// they designate the same commit.
 func (r *Repo) ResolveCommitPrefix(hex string) (ObjectID, error) {
-	return r.resolvePrefix(hex, func(id ObjectID) (bool, error) {
-		_, err := r.PeelToCommit(id)
+	var commit ObjectID
+	_, err := r.resolvePrefix(hex, func(id ObjectID) (bool, error) {
+		peeled, err := r.PeelToCommit(id)
 		if errors.Is(err, ErrWrongType) {
 			return false, nil
 		}
-		return err == nil, err
+		if err != nil {
+			return false, err
+		}
+		commit = peeled
+		return true, nil
 	})
+	if err != nil {
+		return ObjectID{}, err
+	}
+	return commit, nil
 }
 
 func (r *Repo) resolvePrefix(hex string, accept func(ObjectID) (bool, error)) (ObjectID, error) {

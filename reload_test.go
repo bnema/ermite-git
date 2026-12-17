@@ -66,11 +66,11 @@ func TestResolveCommitPrefixReturnsErrors(t *testing.T) {
 	tree := f.git("rev-parse", "HEAD^{tree}")
 	ofTree := mustID(t, f.gitIn([]byte("object "+tree+"\ntype tree\ntag t\ntagger T <t@x> 1 +0000\n\nmsg\n"), "hash-object", "-t", "tag", "-w", "--stdin"))
 	r := f.open()
-	if _, err := r.ResolveCommitPrefix(bad.String()[:10]); !errors.Is(err, ErrCorrupt) {
-		t.Errorf("broken tag: %v, want ErrCorrupt", err)
+	if got, err := r.ResolveCommitPrefix(bad.String()[:10]); !errors.Is(err, ErrCorrupt) || !got.IsZero() {
+		t.Errorf("broken tag: got %s, %v; want zero ID and ErrCorrupt", got, err)
 	}
-	if _, err := r.ResolveCommitPrefix(ofTree.String()[:10]); !errors.Is(err, ErrNotFound) {
-		t.Errorf("tag of a tree: %v, want ErrNotFound", err)
+	if got, err := r.ResolveCommitPrefix(ofTree.String()[:10]); !errors.Is(err, ErrNotFound) || !got.IsZero() {
+		t.Errorf("tag of a tree: got %s, %v; want zero ID and ErrNotFound", got, err)
 	}
 	if got, err := r.ResolvePrefix(bad.String()[:10]); err != nil || got != bad {
 		t.Errorf("ResolvePrefix = %s, %v", got, err)
