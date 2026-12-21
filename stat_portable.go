@@ -28,11 +28,11 @@ func statNul(nul []byte, lstat bool, st *fileStat) error {
 }
 
 // openNul opens the file read-only. It allocates the C string of the path,
-// which stat_linux.go does not.
+// which stat_linux.go does not. See openFlags for what it refuses.
 func openNul(nul []byte) (rawFile, error) {
 	path := string(nul[:len(nul)-1])
 	for {
-		fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+		fd, err := syscall.Open(path, openFlags, 0)
 		if err == syscall.EINTR {
 			continue
 		}

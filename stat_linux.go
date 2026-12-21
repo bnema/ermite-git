@@ -36,17 +36,13 @@ func statNul(nul []byte, lstat bool, st *fileStat) error {
 	return fillStat(st, &sys, nul, err)
 }
 
-const (
-	oRdonly  = 0
-	oCloexec = 0x80000
-)
-
 // openNul opens the file read-only with openat(AT_FDCWD, path, flags), the
 // system call syscall.Open makes, from a path that is already NUL-terminated.
+// See openFlags for what it refuses.
 func openNul(nul []byte) (rawFile, error) {
 	atFDCWD := -100
 	for {
-		fd, _, errno := syscall.Syscall6(sysOpenat, uintptr(atFDCWD), uintptr(unsafe.Pointer(&nul[0])), oRdonly|oCloexec, 0, 0, 0)
+		fd, _, errno := syscall.Syscall6(sysOpenat, uintptr(atFDCWD), uintptr(unsafe.Pointer(&nul[0])), openFlags, 0, 0, 0)
 		if errno == syscall.EINTR {
 			continue
 		}

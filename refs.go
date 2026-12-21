@@ -89,6 +89,11 @@ func (r *Repo) loadPacked(force bool) (*packedRefs, error) {
 	}
 	read := time.Now().UnixNano()
 	path := r.dir + "/packed-refs"
+	// A symbolic link is followed: git-new-workdir makes one. Opening a FIFO
+	// would block.
+	if fi, err := os.Stat(path); err == nil && !fi.Mode().IsRegular() {
+		return nil, corrupt("packed-refs is not a regular file")
+	}
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		p := &packedRefs{sig: fileSig{read: read}}
@@ -173,11 +178,11 @@ func parsePackedRefs(data string) (*packedRefs, error) {
 		first = false
 		hex, name, ok := strings.Cut(line, " ")
 		if !ok || len(hex) != 40 || name == "" {
-			return nil, corrupt("packed-refs: bad line %q", truncate(line))
+			return nil, corrupt("packed-refs: bad line")
 		}
 		id, ok := parseIDBytes([]byte(hex))
 		if !ok {
-			return nil, corrupt("packed-refs: bad id in line %q", truncate(line))
+			return nil, corrupt("packed-refs: bad id in a line")
 		}
 		e := packedRef{name: name, id: id}
 		// Without a ^ line, a ref is known not to be a tag when the file
@@ -241,9 +246,20 @@ func (r *Repo) readLooseRef(name string) (lr looseRef, found bool, err error) {
 		if isNotExistErrno(err) {
 			return lr, false, nil
 		}
+		if isSymlinkErrno(err) {
+			return r.readLinkRef(name)
+		}
+		if isSpecialErrno(err) {
+			return lr, true, corrupt("ref %s is not a regular file", name)
+		}
 		return lr, false, openError(nul, err)
 	}
 	defer file.close()
+	if special, err := file.special(); err != nil {
+		return lr, false, &fs.PathError{Op: "stat", Path: r.dir + "/" + name, Err: err}
+	} else if special {
+		return lr, true, corrupt("ref %s is not a regular file", name)
+	}
 	pb := getBuf()
 	defer putBuf(pb)
 	pb.b = grow(pb.b, maxRefFile+1)
@@ -265,13 +281,32 @@ func (r *Repo) readLooseRef(name string) (lr looseRef, found bool, err error) {
 	return lr, true, nil
 }
 
+// readLinkRef reads a loose ref that is a symbolic link. Like Git, it takes a
+// link to "refs/..." as a symbolic ref (the old form of HEAD), and a link to
+// nothing or to a directory as no ref. Any other link is corrupt: its file is
+// never read, as it can be out of the repository.
+func (r *Repo) readLinkRef(name string) (lr looseRef, found bool, err error) {
+	target, err := os.Readlink(r.dir + "/" + name)
+	if err != nil {
+		return lr, false, err
+	}
+	if !validRefName(target) {
+		if fi, err := os.Stat(r.dir + "/" + name); err != nil && isNotExist(err) || err == nil && fi.IsDir() {
+			return lr, false, nil
+		}
+		return lr, true, corrupt("ref %s is a symbolic link that names no ref", name)
+	}
+	return looseRef{symref: target}, true, nil
+}
+
+// parseRefContent parses a ref file. Its errors do not quote the content.
 func parseRefContent(b []byte) (looseRef, error) {
 	// On bytes: an id ref, the common case, allocates nothing.
 	b = bytes.TrimRight(b, " \t\r\n")
 	if target, ok := bytes.CutPrefix(b, []byte("ref:")); ok {
 		t := string(bytes.TrimSpace(target))
 		if !validRef(t) {
-			return looseRef{}, corrupt("bad symbolic ref target %q", truncate(t))
+			return looseRef{}, corrupt("bad symbolic ref target")
 		}
 		return looseRef{symref: t}, nil
 	}
@@ -280,7 +315,7 @@ func parseRefContent(b []byte) (looseRef, error) {
 			return looseRef{id: id}, nil
 		}
 	}
-	return looseRef{}, corrupt("bad ref content %q", truncate(string(b)))
+	return looseRef{}, corrupt("bad ref content")
 }
 
 // validRootRef reports whether name is a pseudo-ref of the Git directory such
@@ -491,6 +526,9 @@ func (r *Repo) collectRefs(prefix string) ([]Ref, error) {
 	switch {
 	case strings.HasPrefix(prefix, "refs/"):
 		dir = prefix[:strings.LastIndexByte(prefix, '/')]
+		if !validRefName(dir + "/x") {
+			return nil, nil // no ref can be there, and ".." would leave r.dir
+		}
 	case strings.HasPrefix("refs/", prefix):
 		dir = "refs"
 	default:
