@@ -20,9 +20,12 @@ import (
 const (
 	defaultMaxObjectSize  = 128 << 20
 	defaultDeltaCacheSize = 32 << 20
-	// maxDeltaDepth bounds the length of a delta chain. Git itself writes
-	// chains of at most 4095 and 50 by default.
-	maxDeltaDepth = 10000
+	// maxDeltaDepth bounds the length of a delta chain. Git defaults to 50 and
+	// never writes more than 4095, so every valid pack stays readable.
+	maxDeltaDepth = 4095
+	// maxDeltaChainMultiplier bounds the cumulative expanded bytes materialized
+	// across a single delta chain as a multiple of maxObject.
+	maxDeltaChainMultiplier = 16
 )
 
 type options struct {

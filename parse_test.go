@@ -334,7 +334,7 @@ func entryBytes(typ int, size int, extra []byte, data []byte) []byte {
 // buildPack assembles a pack file and its v2 index from entries (whose ids
 // are given) and returns both.
 func buildPack(entries [][]byte, ids []ObjectID, offs *[]uint64) (pack, idx []byte) {
-	pack = append([]byte("PACK"), 0, 0, 0, 2, 0, 0, 0, byte(len(entries)))
+	pack = binary.BigEndian.AppendUint32(append([]byte("PACK"), 0, 0, 0, 2), uint32(len(entries)))
 	for _, e := range entries {
 		*offs = append(*offs, uint64(len(pack)))
 		pack = append(pack, e...)
