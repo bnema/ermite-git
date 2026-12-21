@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"math"
 	"os"
 	"sync/atomic"
 )
@@ -217,6 +218,10 @@ func (p *pack) inflateEntry(h *entryHdr, dst []byte) error {
 // chainEnd follows the chain of delta headers from off without inflating
 // anything. It returns the type of the base object.
 func (p *pack) chainEnd(off uint64, h entryHdr) (Type, error) {
+	var seenArr [64]uint64
+	seen := seenArr[:0]
+	var seenMap map[uint64]struct{}
+	nonMonotonic := false
 	for depth := 0; ; depth++ {
 		if !h.isDelta() {
 			return Type(h.typ), nil
@@ -224,11 +229,38 @@ func (p *pack) chainEnd(off uint64, h entryHdr) (Type, error) {
 		if depth >= maxDeltaDepth {
 			return 0, corrupt("delta chain longer than %d", maxDeltaDepth)
 		}
-		var err error
-		off, err = p.baseOffset(&h, off)
+		if seenMap != nil {
+			seenMap[off] = struct{}{}
+		} else {
+			seen = append(seen, off)
+		}
+		next, err := p.baseOffset(&h, off)
 		if err != nil {
 			return 0, err
 		}
+		if next >= off {
+			nonMonotonic = true
+		}
+		if nonMonotonic {
+			if seenMap == nil && len(seen) > 32 {
+				seenMap = make(map[uint64]struct{}, len(seen)+16)
+				for _, s := range seen {
+					seenMap[s] = struct{}{}
+				}
+			}
+			if seenMap != nil {
+				if _, dup := seenMap[next]; dup {
+					return 0, corrupt("delta cycle at %d", next)
+				}
+			} else {
+				for _, s := range seen {
+					if s == next {
+						return 0, corrupt("delta cycle at %d", next)
+					}
+				}
+			}
+		}
+		off = next
 		if h, err = parseEntryHeader(p.data, off); err != nil {
 			return 0, err
 		}
@@ -359,6 +391,8 @@ func (r *Repo) readPacked(p *pack, off uint64, dst []byte) (Type, []byte, error)
 		putBuf(scratch[1])
 	}()
 	cur, curHdr := off, h
+	var seen map[uint64]struct{}
+	nonMonotonic := false
 	for {
 		if curHdr.isDelta() {
 			if len(chain) >= maxDeltaDepth {
@@ -368,6 +402,30 @@ func (r *Repo) readPacked(p *pack, off uint64, dst []byte) (Type, []byte, error)
 			next, err := p.baseOffset(&curHdr, cur)
 			if err != nil {
 				return 0, nil, err
+			}
+			if next >= cur {
+				nonMonotonic = true
+			}
+			if nonMonotonic {
+				if seen == nil && len(chain) > 32 {
+					seen = make(map[uint64]struct{}, len(chain)+16)
+					for _, l := range chain {
+						seen[l.off] = struct{}{}
+					}
+				} else if seen != nil {
+					seen[cur] = struct{}{}
+				}
+				if seen != nil {
+					if _, dup := seen[next]; dup {
+						return 0, nil, corrupt("delta cycle at %d", next)
+					}
+				} else {
+					for _, l := range chain {
+						if l.off == next {
+							return 0, nil, corrupt("delta cycle at %d", next)
+						}
+					}
+				}
 			}
 			cur = next
 			if t, data, ok := r.cache.get(cacheKey{p.id, cur}); ok {
@@ -400,6 +458,8 @@ func (r *Repo) readPacked(p *pack, off uint64, dst []byte) (Type, []byte, error)
 		break
 	}
 
+	maxChainBytes := r.maxDeltaChainBytes()
+	totalExpanded := uint64(len(base))
 	delta := getBuf()
 	defer putBuf(delta)
 	for i := len(chain) - 1; i >= 0; i-- {
@@ -421,6 +481,14 @@ func (r *Repo) readPacked(p *pack, off uint64, dst []byte) (Type, []byte, error)
 		if rs > uint64(r.opts.maxObject) {
 			return 0, nil, tooLarge(rs, r.opts.maxObject)
 		}
+		if rs > uint64(maxChainBytes)-totalExpanded {
+			size := uint64(math.MaxUint64)
+			if rs <= math.MaxUint64-totalExpanded {
+				size = totalExpanded + rs
+			}
+			return 0, nil, tooLarge(size, maxChainBytes)
+		}
+		totalExpanded += rs
 		var out []byte
 		fresh := false
 		switch {
@@ -449,6 +517,13 @@ func (r *Repo) readPacked(p *pack, off uint64, dst []byte) (Type, []byte, error)
 		base = out
 	}
 	return baseTyp, base, nil
+}
+
+func (r *Repo) maxDeltaChainBytes() int64 {
+	if r.opts.maxObject > math.MaxInt64/maxDeltaChainMultiplier {
+		return math.MaxInt64
+	}
+	return r.opts.maxObject * maxDeltaChainMultiplier
 }
 
 func tooLarge(size uint64, limit int64) error {
